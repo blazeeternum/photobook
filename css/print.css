@@ -1,0 +1,73 @@
+/* WanderMemo — print.css: the "Save as PDF" photo-book template (A4 portrait) */
+@media screen {
+  #print-root { display: none; }
+}
+#print-root { font-family: Georgia, 'Times New Roman', serif; color: #3C332C; }
+@media print {
+  @page { size: A4 portrait; margin: 0; }
+  html, body { background: #F8F5EF !important; }
+  body.printing > #app, body.printing #toast-root, body.printing #modal-root, body.printing #lightbox-root { display: none !important; }
+  body.printing::before { display: none !important; }
+  #print-root { display: block !important; }
+}
+#print-root * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; box-sizing: border-box; }
+
+.sheet {
+  width: 210mm; height: 296.6mm; position: relative; overflow: hidden;
+  background: #F8F5EF; break-after: page; page-break-after: always;
+}
+.sheet:last-child { break-after: auto; page-break-after: auto; }
+
+.sheet img { display: block; }
+.bleed { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+.p-chapter {
+  position: absolute; top: 16mm; left: 0; right: 0; text-align: center;
+  font-family: -apple-system, 'Segoe UI', Arial, sans-serif; font-size: 11pt;
+  letter-spacing: .45em; text-transform: uppercase; color: #8A7D6C;
+}
+.p-chapter::after { content: ""; display: block; width: 18mm; height: .8mm; background: #A8B5A0; margin: 3.2mm auto 0; }
+
+/* ---- cover ---- */
+.cv-band { position: absolute; left: 0; right: 0; bottom: 0; padding: 16mm 14mm 14mm;
+  background: linear-gradient(180deg, rgba(30,24,18,0), rgba(30,24,18,.78)); color: #fff; text-align: center; }
+.cv-band b { font-family: -apple-system, 'Segoe UI', Arial, sans-serif; font-size: 10.5pt; letter-spacing: .35em; text-transform: uppercase; }
+.cv-band h1 { font-size: 30pt; font-style: italic; margin: 3mm 0 2mm; line-height: 1.15; text-shadow: 0 1mm 3mm rgba(0,0,0,.4); }
+.cv-band span { font-size: 11pt; opacity: .92; letter-spacing: .12em; }
+
+/* ---- title sheet ---- */
+.center-block { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30mm 26mm; }
+.p-kicker { font-family: -apple-system, 'Segoe UI', Arial, sans-serif; font-size: 9.5pt; letter-spacing: .34em; text-transform: uppercase; color: #7E8F76; }
+.p-title { font-size: 28pt; margin: 8mm 0 4mm; line-height: 1.2; }
+.p-rule { width: 16mm; height: 1mm; background: #A8B5A0; margin: 0 auto 6mm; }
+.p-intro { font-style: italic; font-size: 13pt; color: #6d6154; line-height: 1.9; max-width: 120mm; }
+.p-meta { font-family: -apple-system, 'Segoe UI', Arial, sans-serif; font-size: 9.5pt; letter-spacing: .28em; text-transform: uppercase; color: #8A7D6C; margin-top: 8mm; line-height: 2.2; }
+
+/* ---- photos ---- */
+.p-caption { position: absolute; left: 0; right: 0; bottom: 0; padding: 7mm 14mm 9mm; text-align: center; color: #fff;
+  background: linear-gradient(180deg, rgba(30,24,18,0), rgba(30,24,18,.78)); }
+.sheet.framed .p-caption { color: #3C332C; background: none; padding-bottom: 14mm; }
+.p-caption b { display: block; font-family: 'Caveat', 'Segoe Script', cursive; font-size: 17pt; font-weight: normal; }
+.p-caption span { display: block; margin-top: 1.5mm; font-family: -apple-system, 'Segoe UI', Arial, sans-serif; font-size: 8.5pt; letter-spacing: .3em; text-transform: uppercase; opacity: .85; }
+.frame-wrap { position: absolute; inset: 20mm 16mm 36mm; background: #fff; padding: 6mm; box-shadow: 0 3mm 8mm rgba(60,51,44,.28); display: flex; align-items: center; justify-content: center; }
+.frame-wrap img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.sheet.fullbleed .p-chapter { color: #fff; text-shadow: 0 1mm 2mm rgba(0,0,0,.4); }
+
+/* ---- scrapbook ---- */
+.scrap-img { position: absolute; left: 14mm; right: 14mm; top: 30mm; bottom: 14mm; width: calc(100% - 28mm); height: calc(100% - 44mm); object-fit: contain; object-position: center; }
+
+/* ---- journal ---- */
+.j-body { position: absolute; inset: 32mm 20mm 16mm; overflow: hidden; }
+.j-entry { margin-bottom: 9mm; }
+.j-date { font-family: -apple-system, 'Segoe UI', Arial, sans-serif; font-size: 9pt; letter-spacing: .3em; text-transform: uppercase; color: #7E8F76; margin-bottom: 3mm; }
+.j-entry p { font-size: 11.5pt; line-height: 1.95; margin: 0 0 4.5mm; text-align: justify; }
+.j-entry p:first-of-type::first-letter { font-size: 26pt; float: left; line-height: .85; padding: 1mm 2mm 0 0; color: #71825F; }
+.j-entry blockquote { border-left: 1.2mm solid #A8B5A0; padding-left: 5mm; color: #6d6154; font-style: italic; margin: 4mm 0; }
+.j-entry h2 { font-size: 13pt; margin: 5mm 0 2mm; }
+
+/* ---- map & stats ---- */
+.map-img { position: absolute; left: 12mm; right: 12mm; top: 34mm; height: auto; max-height: calc(100% - 48mm); object-fit: contain; border: .4mm solid #D9CEB8; background: #EDE5D4; }
+.st-rows { position: absolute; left: 30mm; right: 30mm; top: 40mm; }
+.st-rows .row { display: flex; align-items: baseline; gap: 8mm; border-bottom: .35mm solid #D9CFBE; padding: 9mm 0; }
+.st-rows .n { font-size: 40pt; color: #71825F; min-width: 30mm; text-align: right; }
+.st-rows .l { font-family: -apple-system, 'Segoe UI', Arial, sans-serif; font-size: 11pt; letter-spacing: .3em; text-transform: uppercase; color: #8A7D6C; }
