@@ -357,7 +357,7 @@ figure.full img{max-width:100%;margin:0 auto}
         name: 'OEBPS/text/stats.xhtml',
         data: xhtml('By the numbers', `<div class="pb"></div><h2 class="chapter">By the Numbers</h2><div class="stats">
 <div class="row"><span class="n">${trip.photos.length}</span><span class="l">Photographs</span></div>
-<div class="row"><span class="n">${days}</span><span class="l">Days on the road</span></div>
+<div class="row"><span class="n">${days || '—'}</span><span class="l">Days on the road</span></div>
 <div class="row"><span class="n">${trip.dests.length}</span><span class="l">Destinations</span></div>
 <div class="row"><span class="n">${trip.journal.length}</span><span class="l">Journal entries</span></div>
 </div>`),
@@ -461,14 +461,15 @@ figure.full img{max-width:100%;margin:0 auto}
         const coverD = await composeCover(trip, covPh2 ? covPh2.d : null);
 
         // sheets
-        sheet('cover-sheet', `<img class="bleed" src="${coverD}"><div class="cv-band"><b>${esc(trip.flag || '')} ${esc(trip.country || '')}</b><h1>${esc(trip.name)}</h1><span>${fmtRange(trip.start, trip.end, style)}</span></div>`);
+        // The cover image is already fully composed (photo + title + meta) by composeCover().
+        sheet('cover-sheet', `<img class="bleed" src="${coverD}" alt="${esc(trip.name)} cover">`);
         sheet('paper-sheet', `<div class="center-block"><p class="p-kicker">A photo book by ${esc(DB.state.settings.displayName)}</p><h1 class="p-title">${esc(trip.name)}</h1><div class="p-rule"></div><p class="p-intro">${esc(trip.description || 'A journey worth remembering.')}</p><p class="p-meta">${fmtRange(trip.start, trip.end, style)}</p></div>`);
         photos.forEach((ph, idx) => {
           if (!ph.d) return;
           const m = ph.meta;
           sheet(idx % 2 === 0 ? 'photo-sheet fullbleed' : 'photo-sheet framed', `
             ${idx % 2 === 0 ? `<img class="bleed" src="${ph.d}">` : `<div class="frame-wrap"><img src="${ph.d}"></div>`}
-            <div class="p-caption">${esc(m.caption || m.name)}<span>${esc([fmtDate(m.date, style), m.loc].filter(Boolean).join('  ·  '))}</span></div>
+            <div class="p-caption"><b>${esc(m.caption || m.name)}</b><span>${esc([fmtDate(m.date, style), m.loc].filter(Boolean).join('  ·  '))}</span></div>
             ${idx === 0 ? '<div class="p-chapter">Photographs</div>' : ''}`);
         });
         if (scraps.length) {
@@ -484,7 +485,7 @@ figure.full img{max-width:100%;margin:0 auto}
         const days = trip.start && trip.end ? Math.max(1, Math.round((new Date(trip.end) - new Date(trip.start)) / 864e5) + 1) : 0;
         sheet('stats-sheet', `<div class="p-chapter">By the Numbers</div><div class="st-rows">
           <div class="row"><span class="n">${trip.photos.length}</span><span class="l">Photographs</span></div>
-          <div class="row"><span class="n">${days}</span><span class="l">Days on the road</span></div>
+          <div class="row"><span class="n">${days || '—'}</span><span class="l">Days on the road</span></div>
           <div class="row"><span class="n">${trip.dests.length}</span><span class="l">Destinations</span></div>
           <div class="row"><span class="n">${trip.journal.length}</span><span class="l">Journal entries</span></div></div>`);
         sheet('back-sheet', `<div class="center-block"><p class="p-meta">See you on the next one.</p><p class="p-kicker">Bound with WanderMemo</p></div>`);
@@ -518,10 +519,14 @@ figure.full img{max-width:100%;margin:0 auto}
   }
 
   async function downloadPhoto(meta) {
-    const blob = await DB.getBlob(meta.id);
+    let blob = await DB.getBlob(meta.id);
+    if (!blob && meta && meta.src) {
+      try { blob = await (await fetch(meta.src)).blob(); } catch (e) { blob = null; }
+    }
     if (blob) {
-      const safe = (meta.caption || meta.name || 'photo').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'photo';
-      saveBlob(blob, safe + '.jpg');
+      const safe = ((meta && (meta.caption || meta.name)) || 'photo').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'photo';
+      const ext = (blob.type && blob.type.split('/')[1]) ? blob.type.split('/')[1].replace('jpeg', 'jpg') : 'jpg';
+      saveBlob(blob, safe + '.' + ext);
       return;
     }
     toast('Photo file not available for download', 'err');

@@ -40,7 +40,6 @@ window.App = (() => {
     $('#themeBtn').addEventListener('click', () => {
       DB.state.settings.theme = DB.state.settings.theme === 'dark' ? 'light' : 'dark';
       DB.save(); applyTheme(); renderTopbar();
-      document.querySelectorAll('.tb-link').forEach(updActive);
     });
     $('#newTripBtn').addEventListener('click', () => tripFormModal());
     $('#burgerBtn').addEventListener('click', () => $('#tbnav').classList.toggle('open'));
@@ -92,17 +91,24 @@ window.App = (() => {
   document.addEventListener('click', () => closeMenus());
 
   /* =============== lightbox =============== */
+  let closeLightbox = null;
   function lightbox(trip, photoId) {
+    if (closeLightbox) closeLightbox();
+    if (!trip || !trip.photos || !trip.photos.length) return;
     const idx = Math.max(0, trip.photos.findIndex(p => p.id === photoId));
     const root = document.getElementById('lightbox-root');
     root.innerHTML = '';
     const lb = el('div', 'lb');
     root.appendChild(lb);
     let cur = idx;
+    let objectURL = null;
     const style = DB.state.settings.dateFormat;
+
+    const revoke = () => { if (objectURL) { try { URL.revokeObjectURL(objectURL); } catch (e) {} objectURL = null; } };
     function paint() {
       const p = trip.photos[cur];
       if (!p) { close(); return; }
+      revoke();
       const url = photoURL(p);
       lb.innerHTML = `
         <div class="lb-top"><span class="t">${esc(trip.flag || '')} ${esc(trip.name)}</span>
@@ -120,7 +126,13 @@ window.App = (() => {
         </div>
         <button class="lb-x" aria-label="Close">${I.x}</button>`;
       const im = lb.querySelector('img');
-      DB.getBlob(p.id).then(b => { if (b && lb.isConnected) { im.src = URL.createObjectURL(b); } });
+      const shown = cur;
+      DB.getBlob(p.id).then(b => {
+        if (!b || !lb.isConnected || cur !== shown) return;
+        revoke();
+        objectURL = URL.createObjectURL(b);
+        im.src = objectURL;
+      });
       lb.querySelector('[data-fav]').addEventListener('click', e => {
         p.fav = !p.fav; DB.save(); e.currentTarget.classList.toggle('on', p.fav);
         e.currentTarget.innerHTML = p.fav ? I.heartFill : I.heart;
@@ -132,13 +144,20 @@ window.App = (() => {
       lb.querySelector('.lb-x').addEventListener('click', close);
       lb.querySelector('.lb-stage').addEventListener('click', e => { if (e.target.classList.contains('lb-stage')) close(); });
     }
-    function close() { root.innerHTML = ''; document.removeEventListener('keydown', keys); }
+    function close() {
+      revoke();
+      root.innerHTML = '';
+      document.removeEventListener('keydown', keys);
+      if (closeLightbox === close) closeLightbox = null;
+    }
     const keys = e => {
       if (e.key === 'Escape') close();
       if (e.key === 'ArrowRight') { cur = (cur + 1) % trip.photos.length; paint(); }
       if (e.key === 'ArrowLeft') { cur = (cur - 1 + trip.photos.length) % trip.photos.length; paint(); }
     };
     document.addEventListener('keydown', keys);
+    closeLightbox = close;
+    onCleanup(() => { if (closeLightbox === close) close(); });
     paint();
   }
 
@@ -356,10 +375,10 @@ window.App = (() => {
     const q = s => m.body.querySelector(s);
     const countrySel = q('#tf-country');
     if (t && t.country) {
-      for (const o of countrySel.options) if (o.value === t.country) { o.selected = true; break; }
-      if (!countrySel.selectedOptions.length && t.country) { const o = document.createElement('option'); o.textContent = t.country; o.value = t.country; countrySel.appendChild(o); o.selected = true; }
+      let found = false;
+      for (const o of countrySel.options) { if (o.value === t.country) { o.selected = true; found = true; break; } }
+      if (!found) { const o = document.createElement('option'); o.textContent = t.country; o.value = t.country; o.selected = true; countrySel.appendChild(o); }
     }
-    if (t && t.country && !countrySel.selectedOptions.length) { for (const o of countrySel.options) if (o.value === t.country) o.selected = true; }
     const flagSync = () => {
       const meta = DB.countryMeta(countrySel.value);
       if (meta && !q('#tf-flag').value) q('#tf-flag').value = meta[1];
@@ -412,7 +431,12 @@ window.App = (() => {
   const tripTabState = {};
   function viewTrip(id) {
     const t = DB.getTrip(id);
-    if (!t) { go('/trips'); return; }
+    if (!t) {
+      toast('Trip not found', 'err');
+      if (location.hash !== '#/trips') { location.hash = '#/trips'; return 'redirect'; }
+      viewTrips();
+      return;
+    }
     const tab = tripTabState[id] || 'book';
     const style = DB.state.settings.dateFormat;
     const url = coverURL(t);
@@ -513,11 +537,16 @@ window.App = (() => {
           if (i >= 0) { t.photos.splice(i, 1); await DB.delPhoto(pid); }
         }
         if (t.cover && multi.has(t.cover)) t.cover = t.photos[0] ? t.photos[0].id : null;
-        multi.clear(); DB.save(); paint(); paintBulk(); toast('Photos deleted');
+        multi.clear();
+        t.updatedAt = Date.now();
+        DB.save(); paint(); paintBulk(); toast('Photos deleted');
       });
       bulk.querySelector('[data-bfav]').addEventListener('click', () => {
         multi.forEach(pid => { const p = t.photos.find(x => x.id === pid); if (p) p.fav = true; });
-        DB.save(); multi.clear(); grid.classList.remove('multi'); paint(); paintBulk(); toast('Added to favorites');
+        multi.clear();
+        t.updatedAt = Date.now();
+        DB.save();
+        paint(); paintBulk(); toast('Added to favorites');
       });
       bulk.querySelector('[data-bclear]').addEventListener('click', () => { multi.clear(); paint(); paintBulk(); });
     };
@@ -550,14 +579,15 @@ window.App = (() => {
         const menuBtn = cell.querySelector('[data-more]');
         attachMenu(menuBtn, [
           { label: 'Edit caption & details', ic: I.edit, fn: () => photoDetails(t, p, paint) },
-          { label: 'Use as book cover', ic: I.image, fn: () => { t.cover = p.id; DB.save(); toast('Cover updated'); navigate(); } },
+          { label: 'Use as book cover', ic: I.image, fn: () => { t.cover = p.id; t.updatedAt = Date.now(); DB.save(); toast('Cover updated'); navigate(); } },
           '-',
-          { label: 'Move left', ic: I.chevL, fn: () => { if (i > 0) { t.photos.splice(i - 1, 0, t.photos.splice(i, 1)[0]); DB.save(); paint(); } } },
-          { label: 'Move right', ic: I.chevR, fn: () => { if (i < t.photos.length - 1) { t.photos.splice(i + 1, 0, t.photos.splice(i, 1)[0]); DB.save(); paint(); } } },
+          { label: 'Move left', ic: I.chevL, fn: () => { if (i > 0) { t.photos.splice(i - 1, 0, t.photos.splice(i, 1)[0]); t.updatedAt = Date.now(); DB.save(); paint(); } } },
+          { label: 'Move right', ic: I.chevR, fn: () => { if (i < t.photos.length - 1) { t.photos.splice(i + 1, 0, t.photos.splice(i, 1)[0]); t.updatedAt = Date.now(); DB.save(); paint(); } } },
           '-',
           { label: 'Delete photo', ic: I.trash, danger: true, fn: async () => {
               t.photos.splice(i, 1); await DB.delPhoto(p.id);
               if (t.cover === p.id) t.cover = t.photos[0] ? t.photos[0].id : null;
+              t.updatedAt = Date.now();
               DB.save(); paint(); paintBulk(); toast('Photo deleted');
             } },
         ]);
@@ -592,11 +622,12 @@ window.App = (() => {
     });
     body.querySelector('[data-sortdate]').addEventListener('click', () => {
       t.photos.sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'));
+      t.updatedAt = Date.now();
       DB.save(); paint(); toast('Sorted by date taken');
     });
     body.querySelector('[data-setcover]').addEventListener('click', () => {
       if (!t.photos.length) return toast('Add photos first', 'err');
-      t.cover = t.photos[0].id; DB.save(); toast('First photo is now the cover'); navigate();
+      t.cover = t.photos[0].id; t.updatedAt = Date.now(); DB.save(); toast('First photo is now the cover'); navigate();
     });
     ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('drag'); }));
     ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('drag'); }));
@@ -609,16 +640,18 @@ window.App = (() => {
       const bar = prog.body.querySelector('.progressbar i');
       const lab = prog.body.querySelector('.hint');
       let k = 0;
-      const patchedAdd = async (trip, fs, cb) => {
-        const added = [];
-        for (const f of fs) {
-          try { await DB.addFiles(trip, [f], meta => { k++; bar.style.width = (k / fs.length * 100) + '%'; lab.textContent = `Importing ${k} of ${fs.length}…`; }); } catch (e) { console.warn(e); }
-        }
-        return added;
-      };
-      await patchedAdd(t, list);
+      try {
+        await DB.addFiles(t, list, () => {
+          k++;
+          bar.style.width = (k / list.length * 100) + '%';
+          lab.textContent = `Importing ${k} of ${list.length}…`;
+        });
+      } catch (e) {
+        console.warn('photo import failed', e);
+      }
       prog.close();
       paint();
+      paintBulk();
       toast(`${list.length} photo${list.length > 1 ? 's' : ''} added to the album`);
     }
     paint(); paintBulk();
@@ -666,8 +699,36 @@ window.App = (() => {
     const style = DB.state.settings.dateFormat;
     const wrap = el('div', 'wrap jr-wrap');
     body.appendChild(wrap);
+    let saveT = null;
+
+    const getArea = () => wrap.querySelector('#jr-area');
+    const getSaveChip = () => wrap.querySelector('#jr-save');
+    const ensureEntry = () => {
+      if (entry) return entry;
+      const e = { id: uid('j_'), date: (wrap.querySelector('#jr-date') && wrap.querySelector('#jr-date').value) || todayISO(), mood: '', html: '' };
+      t.journal.push(e); entry = e; editingId = e.id;
+      return entry;
+    };
+    const touch = () => { t.updatedAt = Date.now(); DB.save(); };
+    const flushNow = () => {
+      clearTimeout(saveT);
+      saveT = null;
+      const a = getArea();
+      if (!a) return;
+      // Only persist if there is an active entry (or the user actually typed something).
+      if (!entry && !striptags(a.innerHTML)) return;
+      ensureEntry();
+      entry.html = sanitizeRich(a);
+      const dateEl = wrap.querySelector('#jr-date');
+      if (dateEl && dateEl.value) entry.date = dateEl.value;
+      touch();
+      const chip = getSaveChip();
+      if (chip) { chip.classList.add('saved'); chip.innerHTML = `${I.check} saved`; }
+    };
 
     const paint = () => {
+      clearTimeout(saveT);
+      saveT = null;
       wrap.innerHTML = `
         ${t.journal.length ? `<div class="jr-ents">${t.journal.map(e => `
           <div class="jr-ent ${e.id === editingId ? 'on' : ''}" data-eid="${e.id}">
@@ -698,38 +759,44 @@ window.App = (() => {
       moods.innerHTML = MOODS.map(mm => `<button data-m="${mm}" style="background:#fff;font-size:15px;${entry && entry.mood === mm ? 'outline:2px solid var(--accent-deep);outline-offset:1px' : ''}" title="${mm || 'none'}">${mm || '·'}</button>`).join('');
       moods.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
         ensureEntry();
+        flushNow();
         entry.mood = b.getAttribute('data-m');
-        touch(true); paintKeepArea();
+        touch(); paint();
       }));
       if (entry) area.innerHTML = entry.html || '';
       wrap.querySelectorAll('[data-eid]').forEach(row => {
         row.addEventListener('click', e => {
           if (e.target.closest('[data-del]')) return;
-          entry = t.journal.find(x => x.id === row.dataset.eid);
-          editingId = entry.id;
-          wrap.querySelector('#jr-date').value = entry.date;
-          paintKeepArea();
+          flushNow();
+          entry = t.journal.find(x => x.id === row.dataset.eid) || null;
+          editingId = entry ? entry.id : null;
+          paint();
         });
       });
-      wrap.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async () => {
+      wrap.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async e => {
+        e.stopPropagation();
         const ok = await confirmDialog({ title: 'Delete entry?', text: 'This journal entry will be gone for good.', okLabel: 'Delete', danger: true });
         if (!ok) return;
+        clearTimeout(saveT); saveT = null;
         t.journal = t.journal.filter(x => x.id !== b.dataset.del);
         if (editingId === b.dataset.del) { entry = t.journal[t.journal.length - 1] || null; editingId = entry ? entry.id : null; }
-        DB.save(); paint();
+        touch(); paint();
       }));
       wrap.querySelectorAll('[data-cmd]').forEach(b => b.addEventListener('click', () => {
         area.focus();
         document.execCommand(b.dataset.cmd, false, b.dataset.val || null);
       }));
       wrap.querySelector('[data-newentry]').addEventListener('click', () => {
+        flushNow();
         const e = { id: uid('j_'), date: todayISO(), mood: '', html: '' };
         t.journal.push(e);
         entry = e; editingId = e.id;
-        DB.save(); paintKeepArea();
+        touch(); paint();
+        const a = wrap.querySelector('#jr-area');
+        if (a) a.focus();
       });
       wrap.querySelector('#jr-date').addEventListener('change', e => {
-        ensureEntry(); entry.date = e.target.value; touch(true);
+        ensureEntry(); entry.date = e.target.value; touch();
       });
       const onInput = () => {
         ensureEntry();
@@ -737,38 +804,17 @@ window.App = (() => {
         saveChip.classList.remove('saved');
         saveChip.innerHTML = `${I.clock} saving…`;
         saveT = setTimeout(() => {
+          if (!entry) return;
           entry.html = sanitizeRich(area);
-          touch(true);
-          saveChip.classList.add('saved');
-          saveChip.innerHTML = `${I.check} saved`;
+          touch();
+          const chip = getSaveChip();
+          if (chip) { chip.classList.add('saved'); chip.innerHTML = `${I.check} saved`; }
         }, 900);
       };
-      let saveT;
-      let firstBind = true;
-      function paintKeepArea() {
-        const keep = { date: wrap.querySelector('#jr-date').value };
-        const wasHtml = entry ? (entry.html || '') : '';
-        paint();
-        wrap.querySelector('#jr-date').value = entry ? entry.date : keep.date;
-        const a = wrap.querySelector('#jr-area');
-        if (entry) a.innerHTML = entry.html || '';
-        bindArea();
-      }
-      function bindArea() {
-        const a = wrap.querySelector('#jr-area');
-        a.removeEventListener('input', onInput);
-        a.addEventListener('input', onInput);
-      }
-      function ensureEntry() {
-        if (entry) return;
-        const e = { id: uid('j_'), date: wrap.querySelector('#jr-date').value || todayISO(), mood: '', html: '' };
-        t.journal.push(e); entry = e; editingId = e.id;
-      }
-      function touch(silent) { t.updatedAt = Date.now(); DB.save(); }
-      bindArea();
-      firstBind = false;
+      area.addEventListener('input', onInput);
     };
     paint();
+    onCleanup(() => flushNow());
   }
 
   /* ----- tab: map (trip) ----- */
@@ -811,14 +857,14 @@ window.App = (() => {
         <button class="ibtn s" data-del="${d.id}" title="Remove">${I.trash}</button></div>`).join('')
         : '<p class="hint">No destinations yet — add one above so this trip appears on your world map.</p>';
       list.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
-        t.dests = t.dests.filter(d => d.id !== b.dataset.del); DB.save(); paintMap(); paintList();
+        t.dests = t.dests.filter(d => d.id !== b.dataset.del); t.updatedAt = Date.now(); DB.save(); paintMap(); paintList();
       }));
       const move = (id, dir) => {
         const i = t.dests.findIndex(d => d.id === id);
         const j = i + dir;
         if (i < 0 || j < 0 || j >= t.dests.length) return;
         [t.dests[i], t.dests[j]] = [t.dests[j], t.dests[i]];
-        DB.save(); paintMap(); paintList();
+        t.updatedAt = Date.now(); DB.save(); paintMap(); paintList();
       };
       list.querySelectorAll('[data-up]').forEach(b => b.addEventListener('click', () => move(b.dataset.up, -1)));
       list.querySelectorAll('[data-dn]').forEach(b => b.addEventListener('click', () => move(b.dataset.dn, 1)));
@@ -836,6 +882,7 @@ window.App = (() => {
       const lng = parseFloat(wrap.querySelector('#d-lng').value);
       if (!name) return toast('Give the destination a name', 'err');
       if (isNaN(lat) || isNaN(lng)) return toast('Latitude and longitude need numbers (e.g. 35.68, 139.69)', 'err');
+      if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return toast('Coordinates are out of range (lat -90..90, lng -180..180)', 'err');
       t.dests.push({ id: uid('d_'), name, lat, lng });
       t.updatedAt = Date.now(); DB.save();
       wrap.querySelector('#d-name').value = ''; wrap.querySelector('#d-lat').value = ''; wrap.querySelector('#d-lng').value = ''; wrap.querySelector('#d-preset').value = '';
@@ -1009,21 +1056,24 @@ window.App = (() => {
     });
     view().querySelector('#st-importbtn').addEventListener('click', () => view().querySelector('#st-import').click());
     view().querySelector('#st-import').addEventListener('change', async e => {
-      const f = e.target.files[0];
+      const input = e.target;
+      const f = input.files && input.files[0];
+      input.value = '';
       if (!f) return;
       const ok = await confirmDialog({ title: 'Import this backup?', text: 'Your current library will be <b>replaced</b> by the backup file.', okLabel: 'Import & replace', danger: true });
       if (!ok) return;
       try {
-        const r = new FileReader();
-        r.onload = async () => {
-          const res = await DB.importBackup(r.result);
-          applyTheme(); renderTopbar(); toast(`Restored ${res.trips} trips, ${res.photos} photos`); go('/'); navigate();
-        };
-        r.readAsText(f);
-      } catch (err) { toast('Import failed: ' + err.message, 'err'); }
+        const text = await f.text();
+        const res = await DB.importBackup(text);
+        applyTheme(); renderTopbar(); renderFooter();
+        toast(`Restored ${res.trips} trips, ${res.photos} photos`);
+        if ((location.hash || '#/') === '#/') navigate();
+        else go('/');
+      } catch (err) { toast('Import failed: ' + (err && err.message ? err.message : err), 'err'); }
     });
     view().querySelector('#st-cleardemo').addEventListener('click', async () => {
       const n = await DB.clearDemo();
+      renderFooter();
       toast(n ? `${n} demo trips removed` : 'No demo trips found');
       navigate();
     });
@@ -1031,8 +1081,10 @@ window.App = (() => {
       const ok = await confirmDialog({ title: 'Reset the whole library?', text: 'All trips, photos, journals and scrapbooks will be permanently deleted.', okLabel: 'Delete everything', danger: true });
       if (!ok) return;
       await DB.resetAll();
+      applyTheme(); renderTopbar(); renderFooter();
       toast('Library reset — a fresh start');
-      go('/'); navigate();
+      if ((location.hash || '#/') === '#/') navigate();
+      else go('/');
     });
     view().querySelector('[data-about]').addEventListener('click', aboutModal);
     reveal(view());
@@ -1048,15 +1100,17 @@ window.App = (() => {
     document.getElementById('modal-root').innerHTML = '';
     $$('.menu.open').forEach(m => m.classList.remove('open'));
     renderTopbar();
+    renderFooter();
     let m;
+    let redirected = false;
     if (h === '/' || h === '') viewHome();
     else if (h === '/trips') viewTrips();
-    else if ((m = h.match(/^\/trips\/(\w+)/))) viewTrip(m[1]);
+    else if ((m = h.match(/^\/trips\/([\w-]+)/))) redirected = viewTrip(m[1]) === 'redirect';
     else if (h === '/memories') viewMemories();
     else if (h === '/map') viewMap();
     else if (h === '/settings') viewSettings();
     else viewHome();
-    window.scrollTo(0, 0);
+    if (!redirected) window.scrollTo(0, 0);
   }
 
   async function init() {

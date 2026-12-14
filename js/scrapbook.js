@@ -206,6 +206,7 @@ window.Scrap = (() => {
       root.querySelector('.sb-addpg').style.display = trip.scrap.pages.length >= 12 ? 'none' : '';
     }
     function addPage() {
+      if (trip.scrap.pages.length >= 12) { toast('You can have up to 12 pages in a scrapbook', 'err'); return; }
       const p = { id: uid('sp_'), bg: 'bg-cream', items: [] };
       trip.scrap.pages.push(p);
       cur = p; touch(); paintAll();
@@ -285,8 +286,13 @@ window.Scrap = (() => {
       if (a === 'frame') sel.frame = sel.frame === 'polaroid' ? 'plain' : 'polaroid';
       if (a === 'cap') {
         const m = modal({ title: 'Photo caption', body: `<div class="field"><input id="capin" value="${esc(sel.cap || '')}" placeholder="Write a caption…"></div>`,
-          foot: `<button class="btn primary" data-ok>Save</button>` });
-        m.body.querySelector('[data-ok]').addEventListener('click', () => { sel.cap = m.body.querySelector('#capin').value; touch(); paintCanvas(); paintProps(); m.close(); });
+          foot: `<button class="btn ghost" data-no>Cancel</button><button class="btn primary" data-ok>Save</button>` });
+        const save = () => { sel.cap = m.root.querySelector('#capin').value; touch(); paintCanvas(); paintProps(); m.close(); };
+        m.root.querySelector('[data-ok]').addEventListener('click', save);
+        m.root.querySelector('[data-no]').addEventListener('click', () => m.close());
+        const inp = m.root.querySelector('#capin');
+        inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+        setTimeout(() => { inp.focus(); inp.select(); }, 50);
         return;
       }
       if (a === 'edit') { editText(selNode, sel, true); return; }
@@ -303,9 +309,10 @@ window.Scrap = (() => {
     /* toolbar (page ops) */
     function paintToolbar() {
       const i = trip.scrap.pages.indexOf(cur);
+      const full = trip.scrap.pages.length >= 12;
       toolbar.innerHTML = !cur ? '' :
-        `<button class="btn sm" data-tp="add">${I.plus} Page</button>
-         <button class="btn sm ghost" data-tp="dup">${I.copy} Duplicate</button>
+        `<button class="btn sm" data-tp="add" ${full ? 'disabled title="Maximum 12 pages"' : ''}>${I.plus} Page</button>
+         <button class="btn sm ghost" data-tp="dup" ${full ? 'disabled title="Maximum 12 pages"' : ''}>${I.copy} Duplicate</button>
          <button class="btn sm ghost" data-tp="left" ${i <= 0 ? 'disabled' : ''}>${I.chevL}</button>
          <button class="btn sm ghost" data-tp="right" ${i >= trip.scrap.pages.length - 1 ? 'disabled' : ''}>${I.chevR}</button>
          <button class="btn sm ghost danger" data-tp="del">${I.trash} Delete page</button>`;
@@ -469,13 +476,15 @@ window.Scrap = (() => {
           bgPane.querySelectorAll('button').forEach(x => x.classList.remove('on')); b.classList.add('on');
         });
       });
-      root.querySelectorAll('.tray-tabs button[data-pane]').forEach(t => t.addEventListener('click', () => {
-        const pane = t.getAttribute('data-pane');
-        const tray = t.closest('.tray');
-        tray.querySelectorAll('.tray-tabs button[data-pane]').forEach(x => x.classList.toggle('on', x === t));
-        tray.querySelectorAll('.tray-pane[data-pane]').forEach(p => p.classList.toggle('on', p.getAttribute('data-pane') === pane));
-      }));
     }
+
+    // Bind tray tab switching once (buttons are static; panes are re-rendered).
+    root.querySelectorAll('.tray-tabs button[data-pane]').forEach(t => t.addEventListener('click', () => {
+      const pane = t.getAttribute('data-pane');
+      const tray = t.closest('.tray');
+      tray.querySelectorAll('.tray-tabs button[data-pane]').forEach(x => x.classList.toggle('on', x === t));
+      tray.querySelectorAll('.tray-pane[data-pane]').forEach(p => p.classList.toggle('on', p.getAttribute('data-pane') === pane));
+    }));
 
     function addItem(item) {
       cur.items.push(item);

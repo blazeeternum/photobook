@@ -129,7 +129,7 @@ window.Book = (() => {
         };
         box.innerHTML = `<div class="pg-stats">
           <div class="row"><div class="num">${s.photos}</div><div class="lab">Photos taken</div></div>
-          <div class="row"><div class="num">${s.days}</div><div class="lab">Days on the road</div></div>
+          <div class="row"><div class="num">${s.days || '—'}</div><div class="lab">Days on the road</div></div>
           <div class="row"><div class="num">${s.dests}</div><div class="lab">Destinations</div></div>
           <div class="row"><div class="num">${s.entries}</div><div class="lab">Journal entries</div></div>
         </div>${folio}`;
@@ -174,7 +174,7 @@ window.Book = (() => {
         <span class="fb-count"></span>
         <button class="btn sm" data-next>Next ${I.chevR}</button>
       </div>
-      <div class="fb-hint">Click the page edges or use the arrow keys to turn pages</div>`;
+      <div class="fb-hint">Click the page edges, use arrow keys, or swipe to turn pages</div>`;
     mount.appendChild(wrap);
 
     const book = wrap.querySelector('.book');
@@ -185,6 +185,8 @@ window.Book = (() => {
     const leafR = wrap.querySelector('.leafR');
     const prog = wrap.querySelector('.fb-progress i');
     const count = wrap.querySelector('.fb-count');
+    const prevBtn = wrap.querySelector('[data-prev]');
+    const nextBtn = wrap.querySelector('[data-next]');
     const N = pages.length;
 
     /* Size the book to the space that is actually free below the trip header,
@@ -204,6 +206,15 @@ window.Book = (() => {
     window.addEventListener('resize', onResize);
 
     const paperFolio = i => ['board', 'back', 'cover', 'blank'].includes(pages[i].t) ? null : i;
+    const lastIndex = () => (single ? N - 1 : Math.ceil(N / 2) - 1);
+    const atStart = () => cp <= 0;
+    const atEnd = () => cp >= lastIndex();
+    function syncControls() {
+      prevBtn.disabled = atStart();
+      nextBtn.disabled = atEnd();
+      prevBtn.setAttribute('aria-disabled', String(atStart()));
+      nextBtn.setAttribute('aria-disabled', String(atEnd()));
+    }
 
     function paint() {
       if (single) {
@@ -220,10 +231,16 @@ window.Book = (() => {
         count.textContent = `Spread ${cp + 1} / ${spreads}`;
       }
       wirePhotos();
+      syncControls();
     }
     function wirePhotos() {
       wrap.querySelectorAll('.polaroid[data-pid]').forEach(pol => {
-        pol.addEventListener('click', () => opts.onPhoto && opts.onPhoto(pol.getAttribute('data-pid')));
+        if (pol._wmBound) return;
+        pol._wmBound = true;
+        pol.addEventListener('click', e => {
+          e.stopPropagation();
+          opts.onPhoto && opts.onPhoto(pol.getAttribute('data-pid'));
+        });
       });
     }
 
@@ -263,30 +280,28 @@ window.Book = (() => {
 
     function next() {
       if (busy) return;
-      const last = single ? N - 1 : Math.ceil(N / 2) - 1;
+      const last = lastIndex();
       if (cp >= last) return;
       busy = true;
+      syncControls();
       if (single) {
-        // single-page mode: the flying page shows a plain paper back; the next
-        // page is revealed underneath mid-flip (a real page has nothing printed
-        // on the side that faces away from the next page).
+        // Single-page flip: place the next page underneath, then flip the
+        // current page away around the left edge (0 -> -180). The back of the
+        // leaf is plain paper — once the leaf swings past 90deg it moves
+        // off-screen to the left and the next page is naturally revealed.
         const nx = Math.min(cp + 1, N - 1);
-        setLeaf(leafR, renderPage(pages[cp], trip, paperFolio(cp)), el('div'));
+        statR.innerHTML = ''; statR.appendChild(renderPage(pages[nx], trip, paperFolio(nx)));
+        setLeaf(leafR, renderPage(pages[cp], trip, paperFolio(cp)), el('div', 'pg-blank'));
+        wirePhotos();
         arm(leafR, 0);
-        leafR.style.opacity = '1';
         leafR.classList.add('go', 'flipping');
         launch(leafR, -180);
-        setTimeout(() => {
-          if (!leafR.classList.contains('go')) return;
-          leafR.style.opacity = '0';
-          statR.innerHTML = ''; statR.appendChild(renderPage(pages[nx], trip, paperFolio(nx)));
-          wirePhotos();
-        }, 400);
         afterFlip(leafR, () => { cp = nx; });
       } else {
         const curR = pages[2 * cp + 1] || { t: 'blank' };
         const nxtL = pages[2 * cp + 2] || { t: 'blank' };
         setLeaf(leafR, renderPage(curR, trip, paperFolio(2 * cp + 1)), renderPage(nxtL, trip, paperFolio(2 * cp + 2)));
+        wirePhotos();
         arm(leafR, 0);
         leafR.classList.add('go', 'flipping');
         launch(leafR, -180);
@@ -300,18 +315,20 @@ window.Book = (() => {
       }
     }
     function prev() {
-      if (busy || cp === 0) return;
+      if (busy || cp <= 0) return;
       busy = true;
+      syncControls();
       if (single) {
-        // the previous page swings back in from the left; its back is plain paper
-        setLeaf(leafR, renderPage(pages[cp - 1], trip, paperFolio(cp - 1)), el('div'));
+        // Single-page flip back: keep the current page underneath, swing the
+        // previous page in from off-screen left (-180 -> 0). The back of the
+        // leaf shows the current page so the first half stays seamless; the
+        // front reveals the previous page as it crosses 90deg.
+        const pv = pages[cp - 1];
+        setLeaf(leafR, renderPage(pv, trip, paperFolio(cp - 1)), renderPage(pages[cp], trip, paperFolio(cp)));
+        wirePhotos();
         arm(leafR, -180);
-        leafR.style.opacity = '0';
         leafR.classList.add('go', 'flipping');
-        leafR.getBoundingClientRect();
-        leafR.classList.remove('nt');
-        leafR.style.transform = 'rotateY(0deg)';
-        leafR.style.opacity = '1';
+        launch(leafR, 0);
         afterFlip(leafR, () => { cp--; });
       } else {
         // spread mode: the current LEFT page swings around the spine to the
@@ -319,6 +336,7 @@ window.Book = (() => {
         const curL = pages[2 * cp];
         const prvR = pages[2 * cp - 1];
         setLeaf(leafL, renderPage(curL, trip, paperFolio(2 * cp)), renderPage(prvR, trip, paperFolio(2 * cp - 1)));
+        wirePhotos();
         arm(leafL, 0);
         leafL.classList.add('go', 'flipping');
         launch(leafL, 180);
@@ -345,15 +363,50 @@ window.Book = (() => {
         paint();
         finish(leaf);
         busy = false;
+        syncControls();
       };
       leaf.addEventListener('transitionend', end);
       setTimeout(() => end(), 950);
     }
 
-    wrap.querySelector('[data-next]').addEventListener('click', next);
-    wrap.querySelector('[data-prev]').addEventListener('click', prev);
-    wrap.querySelector('.flipzone.right').addEventListener('click', next);
-    wrap.querySelector('.flipzone.left').addEventListener('click', prev);
+    prevBtn.addEventListener('click', prev);
+    nextBtn.addEventListener('click', next);
+
+    // Click the page edges to turn — but don't steal clicks from polaroids.
+    const edgeTurn = (zone, dir) => {
+      zone.addEventListener('click', e => {
+        const z = e.currentTarget;
+        z.style.pointerEvents = 'none';
+        const under = document.elementFromPoint(e.clientX, e.clientY);
+        z.style.pointerEvents = '';
+        const pol = under && under.closest && under.closest('.polaroid[data-pid]');
+        if (pol) { e.preventDefault(); e.stopPropagation(); pol.click(); return; }
+        dir === 'next' ? next() : prev();
+      });
+    };
+    edgeTurn(wrap.querySelector('.flipzone.right'), 'next');
+    edgeTurn(wrap.querySelector('.flipzone.left'), 'prev');
+
+    // Touch/pointer swipe (mobile): horizontal swipe turns the page.
+    let swipe = null;
+    const onPtrDown = e => {
+      if (e.pointerType === 'mouse') return;
+      if (e.target.closest('button, a, .polaroid, .menu')) return;
+      swipe = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    };
+    const onPtrUp = e => {
+      if (!swipe || (swipe.id !== undefined && e.pointerId !== swipe.id)) return;
+      const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+      swipe = null;
+      if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        if (dx < 0) next(); else prev();
+      }
+    };
+    const onPtrCancel = () => { swipe = null; };
+    book.addEventListener('pointerdown', onPtrDown);
+    book.addEventListener('pointerup', onPtrUp);
+    book.addEventListener('pointercancel', onPtrCancel);
+
     const onKey = e => {
       if (e.target instanceof Element && e.target.closest('input,textarea,[contenteditable]')) return;
       if (document.querySelector('.modal-bk') || document.querySelector('.lb')) return; // typing / browsing photos elsewhere
@@ -375,7 +428,14 @@ window.Book = (() => {
     paint();
 
     return {
-      destroy() { document.removeEventListener('keydown', onKey); mq.removeEventListener?.('change', onMq); window.removeEventListener('resize', onResize); },
+      destroy() {
+        document.removeEventListener('keydown', onKey);
+        mq.removeEventListener?.('change', onMq);
+        window.removeEventListener('resize', onResize);
+        book.removeEventListener('pointerdown', onPtrDown);
+        book.removeEventListener('pointerup', onPtrUp);
+        book.removeEventListener('pointercancel', onPtrCancel);
+      },
       next, prev,
     };
   }
