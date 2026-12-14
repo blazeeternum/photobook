@@ -139,7 +139,10 @@ window.U = (() => {
   /* ---- rich-text sanitizer ---- */
   const ALLOWED = { B:1, I:1, U:1, EM:1, STRONG:1, H2:1, H3:1, P:1, BR:1, BLOCKQUOTE:1, UL:1, OL:1, LI:1, A:1, SPAN:1 };
   function sanitizeRich(root) {
-    const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+    // Sanitize on a clone so the live editor DOM/caret is never disturbed.
+    const box = document.createElement('div');
+    box.innerHTML = typeof root === 'string' ? root : (root ? root.innerHTML : '');
+    const walk = document.createTreeWalker(box, NodeFilter.SHOW_ELEMENT);
     const kill = [];
     while (walk.nextNode()) {
       const n = walk.currentNode;
@@ -156,7 +159,7 @@ window.U = (() => {
       }
     }
     kill.forEach(n => { const frag = document.createDocumentFragment(); while (n.firstChild) frag.appendChild(n.firstChild); n.replaceWith(frag); });
-    return root.innerHTML;
+    return box.innerHTML;
   }
 
   /* ---- image helpers ---- */
